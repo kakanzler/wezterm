@@ -176,9 +176,8 @@ config.colors = {
 config.line_height = 1.1 -- 行の高さ（1.0が標準）
 config.cell_width = 1.0 -- 文字幅（0.9〜1.1で調整可）
 
--- カーソルを点滅する四角に（レトロCRT風）
-config.default_cursor_style = "BlinkingBlock"
-config.cursor_blink_rate = 500 -- 点滅速度(ms)。0で点滅オフ
+-- カーソルは点滅しない四角（点滅はフェードアニメで常時再描画を誘発し、GUI 負荷になる）
+config.default_cursor_style = "SteadyBlock"
 
 -- 非アクティブなペインを少し暗く＆彩度を落とす（操作中のペインを目立たせる）
 config.inactive_pane_hsb = {
@@ -346,6 +345,17 @@ wezterm.on("gui-startup", function(cmd)
 	gui:set_inner_size(screen.width / 2, screen.height - taskbar_height - window_chrome)
 end)
 
+-- タブに出すペインタイトル（シェル/アプリが OSC で設定。プロセス走査をしないので軽い）
+local tab_title_max = 24
+local function tab_title(tab)
+	local title = (tab.tab_title ~= "" and tab.tab_title) or tab.active_pane.title or ""
+	title = title:match("([^/\\]+)[/\\]?$") or title -- パスなら末尾だけ
+	if wezterm.column_width(title) > tab_title_max then
+		title = wezterm.truncate_right(title, tab_title_max - 1) .. "…"
+	end
+	return title
+end
+
 -- tabline.wez の設定（タブ＆ステータスバーを自動描画。手書きの format-tab-title /
 -- update-right-status はこれが置き換えるため不要）
 tabline.setup({
@@ -391,23 +401,28 @@ tabline.setup({
 		tabline_a = { "mode" },
 		tabline_b = { "workspace" },
 		tabline_c = { " " },
-		-- 各タブ：番号 + プロセス名 + フォルダ
+		-- 各タブ：番号 + ペインタイトル
+		-- process / cwd コンポーネントは使わない: Windows では foreground_process_name /
+		-- current_working_dir の取得がプロセス一覧のスナップショット＋子孫プロセスの PEB 読み出しになり、
+		-- GUI スレッドで format-tab-title のたび（= 再描画ごと、最大 max_fps 回/秒）に走る。
+		-- codex は待機中もスピナーで再描画し続け、プロセス木も深いので GUI が詰まる（分割でさらに悪化）。
+		-- 代わりに OSC で届くペインタイトル（走査なし）を表示する。
 		tab_active = {
 			"index",
-			{ "process", padding = { left = 0, right = 1 } },
-			{ "cwd", padding = { left = 1, right = 0 } },
+			{ tab_title, padding = { left = 0, right = 1 } },
 			{ "zoomed", padding = 0 },
 		},
 		tab_inactive = {
 			"index",
-			{ "process", padding = { left = 0, right = 1 } },
+			{ tab_title, padding = { left = 0, right = 1 } },
 		},
-		-- 右側：Gitブランチ + ディレクトリ + バッテリー + 時計
+		-- 右側：時計
 		-- ram/cpu は使わない: Windows では wmic を GUI スレッドで同期起動するが、
 		-- Win11 24H2 以降は wmic が無いので毎回失敗して throttle が効かず、
 		-- 500ms ごとに cmd.exe を起動して GUI が止まる（codex 実行中にフリーズする原因）
+		-- battery も使わない: update-status のたびにデバイス列挙する（デスクトップでは不要）
 		tabline_x = {},
-		tabline_y = { "battery", "datetime" },
+		tabline_y = { "datetime" },
 		tabline_z = { "domain" },
 	},
 })
@@ -415,5 +430,7 @@ tabline.setup({
 tabline.apply_to_config(config)
 -- タブバーは下に表示（tabline 適用後に再指定して優先させる）
 config.tab_bar_at_bottom = true
+-- tabline は update-status を 500ms 間隔にするが、時計しか出さないので既定の 1 秒に戻す
+config.status_update_interval = 1000
 
 return config
